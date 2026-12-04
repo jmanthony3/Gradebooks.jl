@@ -221,7 +221,7 @@ function expand!(evaluations::Vector{Evaluation}, items, marks, nodevalue::Point
     if marks isa Mark || marks isa Point || marks isa Percent || marks isa Real || marks isa Tuple
         mark, comment = normalize_mark(marks)
         return distribute_scalar_mark!(evaluations, items, mark, nodevalue, prefix)
-    elseif marks isa AbstractVector || marks isa Tuple
+    elseif marks isa AbstractVector # || marks isa Tuple
         if length(marks) == length(items)
             for (item, mark) ∈ zip(items, marks)
                 child_prefix = tuple(prefix..., item.codename)
@@ -242,7 +242,36 @@ function expand!(evaluations::Vector{Evaluation}, items, marks, nodevalue::Point
             end
             return nothing
         else
-            error("Length mismatch between structure and marks")
+            location = isempty(prefix) ?
+                "(root)" :
+                join(string.(prefix), " → ")
+
+            expected = length(items)
+            received = length(marks)
+
+            expected_names = [
+                string(item.name) for item in items
+            ]
+
+            error("""
+            Gradebooks.jl: Evaluation structure mismatch
+
+            Location: $location
+
+            Expected: $expected evaluations
+            Received: $received evaluations
+
+            Expected components:
+            $(join(["  $i. $name"
+                    for (i, name) in enumerate(expected_names)], "\n"))
+
+            Supplied marks:
+            $(repr(marks))
+
+            Hint:
+            To grade an entire question uniformly, use
+            Percent(0), not Percent.([0]).
+            """)
         end
     else
         error("Unsupported marks type: $(typeof(marks))")
@@ -250,11 +279,43 @@ function expand!(evaluations::Vector{Evaluation}, items, marks, nodevalue::Point
 end
 
 "Magically applies evaluations at any level of the course-assignment tree."
-function grade(identifier, roster, assignment, submitted, marks; threshold=STRING_MATCH_THRESHOLD)
+function grade(identifier, roster, assignment, submitted, marks;
+               threshold=STRING_MATCH_THRESHOLD)
+
     evaluations = Evaluation[]
-    expand!(evaluations, assignment.questions, marks, Point(assignment.value), (assignment.codename,))
-    submission = Submission(submitted, score(assignment, evaluations), evaluations)
-    return Grade(get_student(identifier, roster; threshold=threshold), assignment, submission)
+
+    try
+        expand!(
+            evaluations,
+            assignment.questions,
+            marks,
+            Point(assignment.value),
+            (assignment.codename,)
+        )
+    catch err
+        msg = sprint(showerror, err)
+
+        throw(ArgumentError("""
+        Failed to evaluate grade.
+
+        Student: $identifier
+        Assignment: $(assignment.name)
+
+        $msg
+        """))
+    end
+
+    submission = Submission(
+        submitted,
+        score(assignment, evaluations),
+        evaluations
+    )
+
+    return Grade(
+        get_student(identifier, roster; threshold=threshold),
+        assignment,
+        submission
+    )
 end
 
 
