@@ -152,21 +152,25 @@ end
 
 function build_assignment_display(gb::Gradebook, grades::Vector{Grade}, assignment::Assignment; filter_students=isactive, teams=Team[], display_credits=DISPLAY_CREDITS)
     students_idx = if !isnothing(filter_students)
-        sort(if isa(filter_students, Vector{Int})
-            filter_students
-        elseif isa(filter_students, Roster)
-            map(s->gb.class.roster.by_id[s.person.id], filter_students.students)
-        elseif isa(filter_students, Vector{Student})
-            map(s->gb.class.roster.by_id[s.person.id], filter_students)
-        elseif isa(filter_students, Vector{String})
-            sort(filter(!isnothing, map(s->try
-                gb.class.roster.by_id[get_student(s, gb.class.roster).person.id]
-            catch
-                nothing
-            end, filter_students)))
+        if isa(filter_students, Function)
+            map(s->gb.class.roster.by_id[s.person.id], filter(filter_students, gb.class.roster.students))
         else
-            error("Could not insert student filter which must be provided as roster or vector of integers, students, or string identifiers")
-        end)
+            sort(if isa(filter_students, Vector{Int})
+                filter_students
+            elseif isa(filter_students, Roster)
+                map(s->gb.class.roster.by_id[s.person.id], filter_students.students)
+            elseif isa(filter_students, Vector{Student})
+                map(s->gb.class.roster.by_id[s.person.id], filter_students)
+            elseif isa(filter_students, Vector{String})
+                sort(filter(!isnothing, map(s->try
+                    gb.class.roster.by_id[get_student(s, gb.class.roster).person.id]
+                catch
+                    nothing
+                end, filter_students)))
+            else
+                error("Could not insert student filter which must be provided as roster or vector of integers, students, or string identifiers")
+            end)
+        end
     else
         (1:nrow(gb.total))
     end
