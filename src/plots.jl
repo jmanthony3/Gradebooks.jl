@@ -753,7 +753,8 @@ function view_assignment_trends(
         append!(team_indices, get_students(gb; filter_students=team.roster))
     end
 
-    cohort_indices = if isnothing(filter_students) && isnothing(filter_teams)
+    # cohort_indices = if isnothing(filter_students) && isnothing(filter_teams)
+    cohort_indices = if isnothing(filter_teams)
         findall(isactive, gb.class.roster.students)
     else
         unique(vcat(student_indices, team_indices))
@@ -867,7 +868,7 @@ function view_assignment_trends(
 
     # Each time you add a series to p, also register a matching entry:
     push!(legend_entries, (
-        label = "Class assignment average",
+        label = "Class performance: $(round((1 - class_running[end]) * mapreduce(i->all_assignments[i].value.value, +, bar_indices); digits=2)) points missing",
         color = :blue,
         kind = :bar,
     ))
