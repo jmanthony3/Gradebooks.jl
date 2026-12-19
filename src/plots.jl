@@ -1,4 +1,4 @@
-export view_gradebook, view_assignment, view_assignment_trends, view_attendance, view_major_distribution, view_attendance_tree_ring
+export view_gradebook, summarize_gradebook, view_assignment, view_assignment_trends, view_attendance, view_major_distribution, view_attendance_tree_ring
 
 
 
@@ -399,13 +399,19 @@ function view_gradebook(
         output_path=output_path,
         column_labels=column_labels,
         row_labels=row_labels,
-        summary_row_labels=["Worth", "Due"], # , "Average (Point)", "Average (Percent)"],
+        summary_row_labels=["Worth", "Due", "Average (Point)"], # , "Average (Percent)"],
         summary_rows=[
             (matrix, j)->j <= length(assignments) ? assignments[j].value : ( # all cells before summary columns
                 j == length(assignments) + 1 ? mapreduce(a->a.value, +, assignments) : ( # raw
                     j == length(assignments) + 3 ? mapreduce(a->a.value, +, assignments) : ( # total
                         ""))),
             (matrix, j)->j <= length(assignments) ? (Time(assignments[j].due) == MIDNIGHT ? Date(assignments[j].due) : assignments[j].due) : (j == length(assignments) + 1 ? gb.class.term.finish : ""),
+            (matrix, j)->j <= length(assignments) + 3 ? Point(sum(replace(x->ismissing(x) ? 0 : x, df[:, j]))/length(df[:, j])) : (
+                j == length(assignments) + 4 ? (sum(replace(x->ismissing(x) ? 0 : x, df[:, j-1]))/length(df[:, j-1])/Point(COURSE_POINT_SYSTEM)) : (
+                    j == length(assignments) + 5 ? credit2lettergrade(sum(replace(x->ismissing(x) ? 0 : x, df[:, j-2]))/length(df[:, j-2])/Point(COURSE_POINT_SYSTEM)) : (
+                        j <= length(assignments) + 6 ? Point(sum(replace(x->ismissing(x) ? 0 : x, df[:, j]))/length(df[:, j])) : (
+                            j <= length(assignments) + 7 ? Point(sum(replace(x->ismissing(x) ? 0 : x, df[:, j]))/length(df[:, j])) : (
+                                ""))))), # all cells + raw, penalty, and total
             # (matrix, j)->j <= length(assignments) + 3 ? Point(sum(df[:, j])/length(df[:, j])) : ( # all cells + raw, penalty, and total
             #     j <= length(assignments) + 5 ? credit2lettergrade(Percent(sum(df[:, j-2])/length(df[:, j-2]); normalize=false)) : ( # letter
             #         j <= length(assignments) + 6 ? mapreduce(ℓ->ℓ.quality_points, +, df[:, j-1])/length(df[:, j-1]) : ( # gpa
@@ -415,6 +421,77 @@ function view_gradebook(
         ],
         invert_cols=Set(["Missing", "Penalty", "Absent"])
     )
+end
+
+function summarize_gradebook(
+    gb::Gradebook;
+    filter_assignments=true,
+    filter_students=isactive,
+    io=stdout
+)
+    df, assignments, _, _ = build_gradebook_display(
+        gb;
+        filter_assignments=filter_assignments,
+        filter_students=filter_students
+    )
+
+    nrow(df) > 0 || throw(ArgumentError("No students selected for summary"))
+
+    total_possible = sum(a.value.value for a in assignments)
+    total_possible > 0 ||
+        throw(ArgumentError("Selected assignments must have positive total value"))
+
+    raw_points = [point.value for point in df.Raw]
+    total_points = [point.value for point in df.Total]
+    raw_percent = raw_points ./ total_possible
+    total_percent = [percent.value for percent in df.Percent]
+
+    raw_letters = map(
+        value -> credit2lettergrade(Percent(value; normalize=false)),
+        raw_percent
+    )
+    total_letters = collect(df.Letter)
+
+    grade_levels = instances(GradeLevel)
+    metrics = ["Raw", "Total"]
+    point_sets = [raw_points, total_points]
+    percent_sets = [raw_percent, total_percent]
+    letter_sets = [raw_letters, total_letters]
+
+    summary = DataFrame(
+        Metric = metrics,
+        Students = fill(nrow(df), length(metrics)),
+        MeanScore = map(values -> round(sum(values) / length(values); digits=2), point_sets),
+        MeanPercent = map(values -> round(100 * sum(values) / length(values); digits=2), percent_sets),
+        MeanLetter = map(percent_sets) do values
+            mean_percent = sum(values) / length(values)
+            gradelevel2string(
+                credit2lettergrade(Percent(mean_percent; normalize=false)).level
+            )
+        end,
+        MeanGPA = map(letter_sets) do letters
+            quality_points = filter(isfinite, map(g -> g.quality_points, letters))
+            isempty(quality_points) ? missing :
+                round(sum(quality_points) / length(quality_points); digits=2)
+        end
+    )
+
+    for level in grade_levels
+        label = gradelevel2string(level)
+        summary[!, Symbol(label)] = [
+            count(letter -> letter.level == level, letters)
+            for letters in letter_sets
+        ]
+    end
+
+    pretty_table(
+        io,
+        summary;
+        title="$(gb.class.codename): Grade Summary",
+        backend=:text
+    )
+
+    return summary
 end
 
 "View detailed breakdown of assignment performance across entire class or subset according to index filter of students."
@@ -841,7 +918,34 @@ function view_assignment_trends(
         labels = labels[x_all]
     end
     legend_entries = NamedTuple[]
-    p = bar(
+    c = cgrad(:RdYlGn_5, 5, categorical=true)
+    # c = cgrad([:red, :orange, :yellow, :green], 5, categorical=true, rev=true)
+    p = plot(; xlims=(minimum(x_all)-1.5, maximum(x_all)+1.5), ylims=(0, 100))
+    box_F = [(xlims(p)[1], 0), (xlims(p)[2], 0), (xlims(p)[2], 60), (xlims(p)[1], 60)]
+    plot!(p, Shape(box_F), color=c[1], linecolor=:transparent, opacity=0.125, label="")
+    Plots.annotate!([(last(x_all)+1.125, 02, text("F", :black, :right, 10, rotation=0))])
+    Plots.annotate!([(last(x_all)+1.125, 58, text("F", :black, :right, 10, rotation=0))])
+    hline!([60], color=:black, linestyle=:solid, label="")
+    box_D = [(xlims(p)[1], 60), (xlims(p)[2], 60), (xlims(p)[2], 70), (xlims(p)[1], 70)]
+    plot!(p, Shape(box_D), color=c[2], linecolor=:transparent, opacity=0.125, label="")
+    Plots.annotate!([(last(x_all)+1.125, 62, text("D", :black, :right, 10, rotation=0))])
+    Plots.annotate!([(last(x_all)+1.125, 68, text("D", :black, :right, 10, rotation=0))])
+    hline!([70], color=:black, linestyle=:solid, label="")
+    box_C = [(xlims(p)[1], 70), (xlims(p)[2], 70), (xlims(p)[2], 80), (xlims(p)[1], 80)]
+    plot!(p, Shape(box_C), color=c[3], linecolor=:transparent, opacity=0.125, label="")
+    Plots.annotate!([(last(x_all)+1.125, 72, text("C", :black, :right, 10, rotation=0))])
+    Plots.annotate!([(last(x_all)+1.125, 78, text("C", :black, :right, 10, rotation=0))])
+    hline!([80], color=:black, linestyle=:solid, label="")
+    box_B = [(xlims(p)[1], 80), (xlims(p)[2], 80), (xlims(p)[2], 90), (xlims(p)[1], 90)]
+    plot!(p, Shape(box_B), color=c[4], linecolor=:transparent, opacity=0.125, label="")
+    Plots.annotate!([(last(x_all)+1.125, 82, text("B", :black, :right, 10, rotation=0))])
+    Plots.annotate!([(last(x_all)+1.125, 88, text("B", :black, :right, 10, rotation=0))])
+    hline!([90], color=:black, linestyle=:solid, label="")
+    box_A = [(xlims(p)[1], 90), (xlims(p)[2], 90), (xlims(p)[2], 100), (xlims(p)[1], 100)]
+    plot!(p, Shape(box_A), color=c[5], linecolor=:transparent, opacity=0.125, label="")
+    Plots.annotate!([(last(x_all)+1.125, 92, text("A", :black, :right, 10, rotation=0))])
+    Plots.annotate!([(last(x_all)+1.125, 98, text("A", :black, :right, 10, rotation=0))])
+    bar!(p,
         [bar_indices .- 0.15, bar_indices .+ 0.15],
         100 .* hcat(class_assignment[bar_indices], class_running[bar_indices]);
         bar_position=:dodge,
@@ -857,20 +961,6 @@ function view_assignment_trends(
         legend=:none,
         framestyle=:box,
     )
-    Plots.annotate!([(last(x_all)+0.5, 98, text("A", :black, :right, 10, rotation=0))])
-    Plots.annotate!([(last(x_all)+0.5, 92, text("A", :black, :right, 10, rotation=0))])
-    hline!([90], color=:black, linestyle=:solid, label="")
-    Plots.annotate!([(last(x_all)+0.5, 88, text("B", :black, :right, 10, rotation=0))])
-    Plots.annotate!([(last(x_all)+0.5, 82, text("B", :black, :right, 10, rotation=0))])
-    hline!([80], color=:black, linestyle=:solid, label="")
-    Plots.annotate!([(last(x_all)+0.5, 78, text("C", :black, :right, 10, rotation=0))])
-    Plots.annotate!([(last(x_all)+0.5, 72, text("C", :black, :right, 10, rotation=0))])
-    hline!([70], color=:black, linestyle=:solid, label="")
-    Plots.annotate!([(last(x_all)+0.5, 68, text("D", :black, :right, 10, rotation=0))])
-    Plots.annotate!([(last(x_all)+0.5, 62, text("D", :black, :right, 10, rotation=0))])
-    hline!([60], color=:black, linestyle=:solid, label="")
-    Plots.annotate!([(last(x_all)+0.5, 58, text("F", :black, :right, 10, rotation=0))])
-    Plots.annotate!([(last(x_all)+0.5, 02, text("F", :black, :right, 10, rotation=0))])
     vline!([findlast(j -> all_assignments[j].due <= now_dt, eachindex(all_assignments))+0.5], color=:black, linestyle=:solid, label="")
     Plots.annotate!([(findlast(j -> all_assignments[j].due <= now_dt, eachindex(all_assignments))+0.25, 90, text("Graded so far", :black, :center, 10, rotation=90))])
 
