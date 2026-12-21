@@ -427,6 +427,7 @@ function summarize_gradebook(
     gb::Gradebook;
     filter_assignments=true,
     filter_students=isactive,
+    filter_grade_levels=false,
     io=stdout
 )
     df, assignments, _, _ = build_gradebook_display(
@@ -453,6 +454,27 @@ function summarize_gradebook(
     total_letters = collect(df.Letter)
 
     grade_levels = instances(GradeLevel)
+    if isa(filter_grade_levels, Bool) && filter_grade_levels
+        grade_levels = filter(level -> any(letter -> letter.level == level, total_letters), grade_levels)
+    elseif isa(filter_grade_levels, Bool) && !filter_grade_levels && COURSE_QUALITYPOINTS_PLUSMINUS == 0
+        grade_levels = filter(level -> level in (GradeLevel_A, GradeLevel_B, GradeLevel_C, GradeLevel_D, GradeLevel_F), grade_levels)
+    elseif isa(filter_grade_levels, AbstractVector{<:GradeLevel})
+        grade_levels = filter(level -> level in filter_grade_levels, grade_levels)
+    elseif isa(filter_grade_levels, AbstractVector{<:LetterGrade})
+        grade_levels = filter(level -> any(letter -> letter.level == level, filter_grade_levels), grade_levels)
+    elseif isa(filter_grade_levels, Symbol)
+        if filter_grade_levels == :passing
+            grade_levels = filter(level -> level != GradeLevel_F, grade_levels)
+        elseif filter_grade_levels == :failing
+            grade_levels = filter(level -> level == GradeLevel_F, grade_levels)
+        elseif filter_grade_levels == :base
+            grade_levels = filter(level -> level in (GradeLevel_A, GradeLevel_B, GradeLevel_C, GradeLevel_D), grade_levels)
+        else
+            grade_levels = filter(level -> level == GradeLevel(filter_grade_levels), grade_levels)
+        end
+    else
+        throw(ArgumentError("Invalid filter_grade_levels argument; must be Bool, Vector{GradeLevel}, Vector{LetterGrade}, or Symbol"))
+    end
     metrics = ["Raw", "Total"]
     point_sets = [raw_points, total_points]
     percent_sets = [raw_percent, total_percent]
